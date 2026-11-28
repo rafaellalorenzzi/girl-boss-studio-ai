@@ -1,0 +1,635 @@
+ 
+
+<!DOCTYPE html>
+
+<html lang="pt-BR">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Girl Boss Studio AI</title>
+
+<style>
+
+*{box-sizing:border-box}
+
+body{margin:0;background:#fff5f8;color:#48353e;font-family:Arial,sans-serif}
+
+main{max-width:650px;margin:auto;padding:20px}
+
+h1{font-family:Georgia,serif;color:#ad9052;font-size:32px;margin-bottom:5px}
+
+.subtitle{color:#9b7888;font-size:13px;letter-spacing:2px}
+
+section{background:white;border:1px solid #ead7df;border-radius:22px;padding:18px;margin:18px 0}
+
+h2{font-size:18px;margin-top:0}
+
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+
+button,select,input{font-size:16px}
+
+button{border:1px solid #e5c9d5;border-radius:13px;padding:14px;background:#fce9f0;color:#48353e;cursor:pointer}
+
+.template{min-height:85px}
+
+.active{background:#b68e9e;color:white}
+
+.primary{width:100%;background:#ae8b50;color:white;border:0;font-weight:bold;margin-top:12px}
+
+button:disabled{opacity:.45}
+
+video{width:100%;max-height:420px;background:#171217;border-radius:16px;margin-top:12px}
+
+select,input[type=file]{width:100%;padding:12px;border:1px solid #ead7df;border-radius:12px;background:#fff9fb}
+
+label{display:block;margin:12px 0}
+
+progress{width:100%;accent-color:#b68e9e}
+
+small{color:#927583}
+
+#status{white-space:pre-wrap;font-size:14px}
+
+.clip{padding:10px;border-bottom:1px solid #eee}
+
+</style>
+
+</head>
+
+<body>
+
+<main>
+
+<h1>Girl Boss Studio AI</h1>
+
+<p class="subtitle">MOBILE STUDIO • 2.0 BETA</p>
+
+<section>
+
+<h2>01. Escolha seu estilo</h2>
+
+<div class="grid" id="templates"></div>
+
+<p id="description"></p>
+
+</section>
+
+<section>
+
+<h2>02. Importe seus vídeos</h2>
+
+<input id="files" type="file" accept="video/*" multiple>
+
+<select id="videos"></select>
+
+<video id="preview" controls playsinline></video>
+
+<p id="info">Nenhum vídeo selecionado</p>
+
+</section>
+
+<section>
+
+<h2>03. Configurações</h2>
+
+<label>Velocidade</label>
+
+<select id="speed">
+
+<option value="1">1x — Natural</option>
+
+<option value="1.1">1,1x — Dinâmico</option>
+
+<option value="1.2">1,2x — Rápido</option>
+
+</select>
+
+<label><input type="checkbox" id="silence" checked> Cortar silêncios</label>
+
+<label>Duração mínima do silêncio</label>
+
+<select id="duration">
+
+<option value="0.5">0,5 segundos</option>
+
+<option value="0.8" selected>0,8 segundos</option>
+
+<option value="1.2">1,2 segundos</option>
+
+</select>
+
+<label>Qualidade de exportação</label>
+
+<select id="quality">
+
+<option value="1080">Até 1080p</option>
+
+<option value="2160">Até 4K</option>
+
+</select>
+
+<button class="primary" id="analyze">Analisar vídeo</button>
+
+<progress id="progress" max="100" value="0"></progress>
+
+<p id="status">Pronto para começar.</p>
+
+</section>
+
+<section>
+
+<h2>04. Revisar cortes</h2>
+
+<div id="cuts">Nenhum corte analisado.</div>
+
+<button id="restore">Recuperar todos os trechos</button>
+
+<button id="play">Prévia dos cortes</button>
+
+</section>
+
+<section>
+
+<h2>05. Exportar</h2>
+
+<button class="primary" id="export">Gerar vídeo MP4</button>
+
+<button id="share" disabled>Salvar / Compartilhar</button>
+
+<p><small>Exportação experimental. Mantenha o Safari aberto durante o processamento.</small></p>
+
+</section>
+
+<p style="text-align:center;color:#ad9052">Girl Boss Studio AI © 2026</p>
+
+</main>
+
+<script type="module">
+
+const $=id=>document.getElementById(id);
+
+const video=$("preview");
+
+let files=[], current=null, url=null;
+
+let cuts=[], output=null, engine=null;
+
+let busy=false, previewMode=false;
+
+let logs=[];
+
+const models=[
+
+["🎬 Mini vlog","Cortes leves. Preserva cenas sem fala.",false],
+
+["🎙️ Falando com a câmera","Detecta pausas longas.",true],
+
+["🎁 Unboxing","Preserva demonstrações silenciosas.",false],
+
+["💄 UGC e parcerias","Cortes conservadores.",true],
+
+["🎧 Vlog narrado","Preserva as imagens.",false],
+
+["✨ Tutorial","Preserva as etapas.",false],
+
+["🌸 Vlog pessoal","Ritmo natural.",false],
+
+["⚙️ Personalizado","Ajuste suas preferências.",true]
+
+];
+
+models.forEach((m,i)=>{
+
+ const b=document.createElement("button");
+
+ b.className="template";
+
+ b.textContent=m[0];
+
+ b.onclick=()=>{
+
+ document.querySelectorAll(".template").forEach(x=>x.classList.remove("active"));
+
+ b.classList.add("active");
+
+ $("description").textContent=m[1];
+
+ $("silence").checked=m[2];
+
+ };
+
+ $("templates").append(b);
+
+ if(i===1)b.click();
+
+});
+
+function status(t){$("status").textContent=t}
+
+function lock(v){
+
+ busy=v;
+
+ ["files","videos","analyze","export","restore","play","speed","quality","duration","silence"].forEach(id=>$(id).disabled=v);
+
+}
+
+function load(i){
+
+ if(busy)return;
+
+ video.pause();
+
+ previewMode=false;
+
+ if(url)URL.revokeObjectURL(url);
+
+ current=files[i];
+
+ if(!current)return;
+
+ url=URL.createObjectURL(current);
+
+ video.src=url;
+
+ video.load();
+
+ cuts=[];output=null;
+
+ $("share").disabled=true;
+
+ renderCuts();
+
+ status("Vídeo carregado.");
+
+}
+
+$("files").onchange=e=>{
+
+ files=Array.from(e.target.files);
+
+ $("videos").replaceChildren();
+
+ files.forEach((f,i)=>{
+
+ const o=document.createElement("option");
+
+ o.value=i;o.textContent=f.name;
+
+ $("videos").append(o);
+
+ });
+
+ if(files.length)load(0);
+
+};
+
+$("videos").onchange=e=>load(Number(e.target.value));
+
+video.onloadedmetadata=()=>{
+
+ $("info").textContent=Math.round(video.duration)+" segundos • "+video.videoWidth+" × "+video.videoHeight;
+
+};
+
+$("speed").onchange=()=>video.playbackRate=Number($("speed").value);
+
+async function getEngine(){
+
+ if(engine)return engine;
+
+ status("Carregando motor de edição. Aguarde...");
+
+ const {FFmpeg}=await import("https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js");
+
+ const ff=new FFmpeg();
+
+ ff.on("log",({message})=>logs.push(message));
+
+ ff.on("progress",({progress})=>{
+
+ $("progress").value=Math.max(0,Math.min(100,progress*100));
+
+ });
+
+ const base="https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm";
+
+ async function blobURL(path,type){
+
+ const r=await fetch(path);
+
+ if(!r.ok)throw Error("Falha ao carregar motor");
+
+ return URL.createObjectURL(new Blob([await r.arrayBuffer()],{type}));
+
+ }
+
+ const worker=URL.createObjectURL(new Blob([
+
+ 'import "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/worker.js";'
+
+ ],{type:"text/javascript"}));
+
+ await ff.load({
+
+ classWorkerURL:worker,
+
+ coreURL:await blobURL(base+"/ffmpeg-core.js","text/javascript"),
+
+ wasmURL:await blobURL(base+"/ffmpeg-core.wasm","application/wasm")
+
+ });
+
+ engine=ff;
+
+ return ff;
+
+}
+
+function renderCuts(){
+
+ const box=$("cuts");
+
+ box.replaceChildren();
+
+ if(!cuts.length){
+
+ box.textContent="Nenhum corte selecionado.";
+
+ return;
+
+ }
+
+ cuts.forEach((c,i)=>{
+
+ const label=document.createElement("label");
+
+ label.className="clip";
+
+ const cb=document.createElement("input");
+
+ cb.type="checkbox";cb.checked=c.enabled;
+
+ cb.onchange=()=>c.enabled=cb.checked;
+
+ label.append(cb,` Remover ${c.start.toFixed(1)}s — ${c.end.toFixed(1)}s`);
+
+ box.append(label);
+
+ });
+
+}
+
+$("analyze").onclick=async()=>{
+
+ if(!current||busy)return;
+
+ if(!$("silence").checked){
+
+ cuts=[];renderCuts();
+
+ status("Modo de preservação de cenas.");
+
+ return;
+
+ }
+
+ lock(true);
+
+ try{
+
+ const ff=await getEngine();
+
+ status("Analisando silêncios...");
+
+ logs=[];
+
+ await ff.writeFile("input",new Uint8Array(await current.arrayBuffer()));
+
+ const rc=await ff.exec(["-i","input","-vn","-af",
+
+ "silencedetect=noise=-35dB:d="+$("duration").value,
+
+ "-f","null","-"]);
+
+ if(rc!==0)throw Error("Não foi possível analisar o áudio.");
+
+ cuts=[];
+
+ let start=null;
+
+ for(const line of logs){
+
+ const a=line.match(/silence_start:\s*([\d.]+)/);
+
+ const b=line.match(/silence_end:\s*([\d.]+)/);
+
+ if(a)start=Number(a[1]);
+
+ if(b&&start!==null){
+
+ const s=start+0.18,e=Number(b[1])-0.18;
+
+ if(e>s)cuts.push({start:s,end:e,enabled:true});
+
+ start=null;
+
+ }
+
+ }
+
+ renderCuts();
+
+ status(cuts.length+" cortes sugeridos. Revise antes de exportar.");
+
+ await ff.deleteFile("input");
+
+ }catch(e){status("Erro: "+e.message)}
+
+ finally{lock(false)}
+
+};
+
+$("restore").onclick=()=>{
+
+ cuts.forEach(c=>c.enabled=false);
+
+ renderCuts();
+
+};
+
+$("play").onclick=()=>{
+
+ if(!current)return;
+
+ previewMode=true;
+
+ video.currentTime=0;
+
+ video.playbackRate=Number($("speed").value);
+
+ video.play().catch(e=>status(e.message));
+
+};
+
+video.addEventListener("timeupdate",()=>{
+
+ if(!previewMode)return;
+
+ const c=cuts.find(c=>c.enabled&&video.currentTime>=c.start&&video.currentTime<c.end);
+
+ if(c)video.currentTime=c.end;
+
+});
+
+function keepSegments(){
+
+ let pos=0,parts=[];
+
+ for(const c of cuts.filter(c=>c.enabled).sort((a,b)=>a.start-b.start)){
+
+ if(c.start>pos)parts.push([pos,c.start]);
+
+ pos=Math.max(pos,c.end);
+
+ }
+
+ if(video.duration>pos)parts.push([pos,video.duration]);
+
+ return parts;
+
+}
+
+$("export").onclick=async()=>{
+
+ if(!current||busy)return;
+
+ if(!Number.isFinite(video.duration))return status("Aguarde o vídeo carregar.");
+
+ lock(true);
+
+ $("share").disabled=true;
+
+ output=null;
+
+ video.pause();
+
+ try{
+
+ const ff=await getEngine();
+
+ status("Gerando MP4. Não feche a página.");
+
+ logs=[];
+
+ await ff.writeFile("input",new Uint8Array(await current.arrayBuffer()));
+
+ await ff.exec(["-i","input","-t","0.1","-f","null","-"]);
+
+ const audio=logs.some(l=>l.includes("Audio:"));
+
+ const parts=keepSegments();
+
+ if(!parts.length)throw Error("Nenhum trecho para exportar.");
+
+ const speed=Number($("speed").value);
+
+ const q=Number($("quality").value);
+
+ const maxW=video.videoWidth>video.videoHeight?q*16/9:q;
+
+ const maxH=video.videoWidth>video.videoHeight?q:q*16/9;
+
+ const ratio=Math.min(1,maxW/video.videoWidth,maxH/video.videoHeight);
+
+ const w=Math.max(2,Math.floor(video.videoWidth*ratio/2)*2);
+
+ const h=Math.max(2,Math.floor(video.videoHeight*ratio/2)*2);
+
+ let filters=[],labels=[];
+
+ parts.forEach(([s,e],i)=>{
+
+ filters.push(`[0:v]trim=start=${s}:end=${e},setpts=PTS-STARTPTS[v${i}]`);
+
+ labels.push(`[v${i}]`);
+
+ if(audio){
+
+ filters.push(`[0:a]atrim=start=${s}:end=${e},asetpts=PTS-STARTPTS[a${i}]`);
+
+ labels.push(`[a${i}]`);
+
+ }
+
+ });
+
+ filters.push(labels.join("")+`concat=n=${parts.length}:v=1:a=${audio?1:0}[v]${audio?"[a]":""}`);
+
+ filters.push(`[v]setpts=PTS/${speed},scale=${w}:${h}[outv]`);
+
+ if(audio)filters.push(`[a]atempo=${speed}[outa]`);
+
+ const args=["-y","-i","input","-filter_complex",filters.join(";"),"-map","[outv]"];
+
+ if(audio)args.push("-map","[outa]","-c:a","aac","-b:a","192k");
+
+ args.push("-c:v","libx264","-preset","ultrafast","-crf","18","-pix_fmt","yuv420p","-threads","1","-movflags","+faststart","output.mp4");
+
+ const rc=await ff.exec(args);
+
+ if(rc!==0)throw Error("Falha na exportação.");
+
+ const data=await ff.readFile("output.mp4");
+
+ output=new File([data],"GirlBoss-Edit.mp4",{type:"video/mp4"});
+
+ $("share").disabled=false;
+
+ status("MP4 pronto! Toque em Salvar / Compartilhar.");
+
+ await ff.deleteFile("input");
+
+ await ff.deleteFile("output.mp4");
+
+ }catch(e){status("Erro: "+e.message+". Tente um vídeo curto em 1080p.")}
+
+ finally{lock(false)}
+
+};
+
+$("share").onclick=async()=>{
+
+ if(!output)return;
+
+ try{
+
+ if(navigator.canShare&&navigator.canShare({files:[output]})){
+
+ await navigator.share({files:[output]});
+
+ }else{
+
+ const a=document.createElement("a");
+
+ const u=URL.createObjectURL(output);
+
+ a.href=u;a.download=output.name;a.click();
+
+ setTimeout(()=>URL.revokeObjectURL(u),60000);
+
+ }
+
+ }catch(e){status(e.message)}
+
+};
+
+</script>
+
+</body>
+
+</html>
