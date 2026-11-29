@@ -127,6 +127,7 @@ small{color:#927583}
 <select id="quality">
 
 <option value="1080">Até 1080p</option>
+<option value="720">720p — mais leve</option>
 
 <option value="2160">Até 4K</option>
 
@@ -158,6 +159,7 @@ small{color:#927583}
 
 <button class="primary" id="export">Gerar vídeo MP4</button>
 
+<button id="cancel" disabled>Cancelar processamento</button>
 <button id="share" disabled>Salvar / Compartilhar</button>
 <a id="download" hidden style="display:none;margin:12px 0;color:#48353e;background:#fce9f0;padding:14px;border-radius:13px" download>Baixar MP4</a>
 <video id="result" controls playsinline hidden style="display:none"></video>
@@ -184,6 +186,10 @@ let cuts=[], output=null, engine=null;
 let busy=false, previewMode=false;
 
 let logs=[];
+let cancelled=false;
+let loadingEngine=null;
+$("cancel").onclick=()=>{cancelled=true; if(engine)engine.terminate(); if(loadingEngine && loadingEngine!==engine)loadingEngine.terminate(); engine=null; loadingEngine=null; status("Cancelando processamento...");};
+function checkCancel(){if(cancelled)throw Error("Processamento cancelado.");}
 let resultURL=null;
 function clearResult(){
  if(resultURL)URL.revokeObjectURL(resultURL);
@@ -247,6 +253,8 @@ function status(t){$("status").textContent=t}
 function lock(v){
 
  busy=v;
+ $("cancel").disabled=!v;
+ if(v)cancelled=false;
 
  ["files","videos","analyze","export","restore","play","speed","quality","duration","silence"].forEach(id=>$(id).disabled=v);
 
@@ -320,7 +328,9 @@ async function getEngine(){
 
  const {FFmpeg}=await import("https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js");
 
+ checkCancel();
  const ff=new FFmpeg();
+ loadingEngine=ff;
 
  ff.on("log",({message})=>logs.push(message));
 
@@ -358,6 +368,8 @@ async function getEngine(){
 
  });
 
+ checkCancel();
+ loadingEngine=null;
  engine=ff;
 
  return ff;
@@ -417,12 +429,16 @@ $("analyze").onclick=async()=>{
  try{
 
  const ff=await getEngine();
+ checkCancel();
 
  status("Analisando silêncios...");
 
  logs=[];
 
- await ff.writeFile("input",new Uint8Array(await current.arrayBuffer()));
+ const bytes=new Uint8Array(await current.arrayBuffer());
+ checkCancel();
+ await ff.writeFile("input",bytes);
+ checkCancel();
 
  const rc=await ff.exec(["-i","input","-vn","-af",
 
@@ -462,7 +478,7 @@ $("analyze").onclick=async()=>{
 
  await ff.deleteFile("input");
 
- }catch(e){status("Erro: "+e.message)}
+ }catch(e){status(cancelled?"Processamento cancelado.":"Erro: "+e.message); if(engine)engine.terminate();engine=null; if(loadingEngine)loadingEngine.terminate();loadingEngine=null;}
 
  finally{lock(false)}
 
@@ -534,14 +550,19 @@ $("export").onclick=async()=>{
  try{
 
  const ff=await getEngine();
+ checkCancel();
 
  status("Gerando MP4. Não feche a página.");
 
  logs=[];
 
- await ff.writeFile("input",new Uint8Array(await current.arrayBuffer()));
+ const bytes=new Uint8Array(await current.arrayBuffer());
+ checkCancel();
+ await ff.writeFile("input",bytes);
+ checkCancel();
 
- await ff.exec(["-i","input","-t","0.1","-f","null","-"]);
+ await ff.exec(["-i","input","-t","0","-f","null","-"]);
+ checkCancel();
 
  const audio=logs.some(l=>l.includes("Audio:"));
 
@@ -563,38 +584,19 @@ $("export").onclick=async()=>{
 
  const h=Math.max(2,Math.floor(video.videoHeight*ratio/2)*2);
 
- let filters=[],labels=[];
-
- parts.forEach(([s,e],i)=>{
-
- filters.push(`[0:v]trim=start=${s}:end=${e},setpts=PTS-STARTPTS[v${i}]`);
-
- labels.push(`[v${i}]`);
-
- if(audio){
-
- filters.push(`[0:a]atrim=start=${s}:end=${e},asetpts=PTS-STARTPTS[a${i}]`);
-
- labels.push(`[a${i}]`);
-
- }
-
- });
-
- filters.push(labels.join("")+`concat=n=${parts.length}:v=1:a=${audio?1:0}[v]${audio?"[a]":""}`);
-
- filters.push(`[v]setpts=PTS/${speed},scale=${w}:${h}[outv]`);
-
- if(audio)filters.push(`[a]atempo=${speed}[outa]`);
-
- const args=["-y","-i","input","-filter_complex",filters.join(";"),"-map","[outv]"];
-
- if(audio)args.push("-map","[outa]","-c:a","aac","-b:a","192k");
-
+ // One video stream and one audio stream, without a branch for each cut.
+ const keep=parts.map(([s,e])=>`gte(t,${s.toFixed(6)})*lt(t,${e.toFixed(6)})`).join("+");
+ const removed=[];
+ let last=parts[0][0];
+ for(const [s,e] of parts){if(s>last)removed.push([last,s]);last=e;}
+ const shift=removed.map(([s,e])=>`(${(e-s).toFixed(6)}/TB)*gte(T,${e.toFixed(6)})`).join("+")||"0";
+ const vf=`select='${keep}',scale=${w}:${h}:flags=fast_bilinear,setpts='(PTS-STARTPTS-(${shift}))/ ${speed}',fps=30`;
+ const args=["-y","-i","input","-map","0:v:0","-vf",vf];
+ if(audio)args.push("-map","0:a:0","-af",`aselect='${keep}',asetpts=N/SR/TB,atempo=${speed}`,"-c:a","aac","-b:a","192k");
  args.push("-c:v","libx264","-preset","ultrafast","-crf","18","-pix_fmt","yuv420p","-threads","1","-movflags","+faststart","output.mp4");
-
  const rc=await ff.exec(args);
 
+ checkCancel();
  if(rc!==0)throw Error("Falha na exportação.");
 
  const data=await ff.readFile("output.mp4");
@@ -614,7 +616,7 @@ $("export").onclick=async()=>{
  await ff.deleteFile("input").catch(()=>{});
  await ff.deleteFile("output.mp4").catch(()=>{});
 
- }catch(e){status("Erro: "+e.message);$("saveStatus").textContent="Falha na exportação: "+e.message; if(engine){engine.terminate();engine=null;}}
+ }catch(e){status(cancelled?"Processamento cancelado.":"Erro: "+e.message);$("saveStatus").textContent=cancelled?"Processamento cancelado.":"Falha na exportação: "+e.message; if(engine)engine.terminate();engine=null;if(loadingEngine)loadingEngine.terminate();loadingEngine=null;}
 
  finally{lock(false)}
 
